@@ -42,21 +42,34 @@ PAYLOAD="$(realpath "$PAYLOAD")"
 
 # Use the installed loader for preparation as well as enrollment. This preserves
 # local compatibility fixes and avoids silently using an older downloaded copy.
-LOADER=/usr/local/bin/nvbios
+LOADER=${NVBIOS_LOADER:-/usr/local/bin/nvbios}
+if [[ $LOADER != /usr/local/bin/nvbios && ${NVBIOS_PREPARE_ONLY:-0} != 1 ]]; then
+	echo 'Use the installed loader for enrollment, or set NVBIOS_PREPARE_ONLY=1.' >&2
+	exit 1
+fi
 [[ -x $LOADER ]] || {
 	echo "Installed loader missing: $LOADER" >&2
 	exit 1
 }
 DRIVER_VERSION="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n 1)"
 DRIVER_SOURCE="/usr/src/nvidia-${DRIVER_VERSION}"
+device=$(bash "$SCRIPT_DIR/rebar/find-blower.bash")
+boot_args=()
+read -r filesystem subvolume < <(findmnt -T /boot -no FSTYPE,FSROOT)
+if [[ $filesystem == btrfs && $subvolume != / ]]; then
+	boot_args+=(--grub-subvolume "$subvolume")
+fi
 # Prepare a fresh profile for the 3090 and the current boot configuration.
 # Enrollment replaces the complete GPU profile; this setup contains one GPU.
 PROFILE_PARENT="$(mktemp -d "$PWD/gpu-profile-XXXXXX")"
 PROFILE_DIR="$PROFILE_PARENT/profile"
 sudo "$LOADER" system prepare \
-	--device 0000:07:00.0 "$PAYLOAD" \
+	--device "$device" "$PAYLOAD" \
+	"${boot_args[@]}" \
 	--driver-source "$DRIVER_SOURCE" \
 	--userspace pacman --output "$PROFILE_DIR"
+echo "Prepared profile: $PROFILE_DIR/profile.json"
+if [[ ${NVBIOS_PREPARE_ONLY:-0} == 1 ]]; then exit 0; fi
 
 # Retention is global, not per kernel. Multi-kernel profiles use the maximum
 # supported limit, but users should check that all desired entries survive.

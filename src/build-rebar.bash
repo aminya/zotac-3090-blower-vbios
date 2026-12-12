@@ -10,6 +10,7 @@ resize_dir=${4:-$HOME/GitHub/geforce-bar1-resize-rebar-work}
 kernel=${REBAR_KERNEL:-$(uname -r)}
 entry_id=${REBAR_ENTRY_ID:-rebar-3090-$kernel}
 boot_dir=${REBAR_BOOT_DIR:-nvidia-vbios-rebar-$kernel}
+grub_prefix=$(awk '$1 == "linux" && $2 ~ /^\/[A-Za-z0-9_@+.-]+\/boot\// { split($2, parts, "/"); print "/" parts[2] }' "$base_cfg")
 [[ $kernel =~ ^[A-Za-z0-9._+-]+$ && $entry_id =~ ^[A-Za-z0-9._-]+$ && $boot_dir =~ ^[A-Za-z0-9._-]+$ ]] || {
 	echo 'Invalid kernel, entry ID or boot directory' >&2
 	exit 1
@@ -46,7 +47,9 @@ export TMPDIR="$temp"
 mkdir -p "$temp/hooks/install" "$temp/source/scripts" "$temp/source/systemd" "$temp/source/config" "$temp/base" "$temp/new"
 cp -- "$resize_script" "$temp/source/scripts/geforce-bar1-resize"
 cp -- "$script_dir/rebar/geforce-bar1-resize-initrd.service" "$temp/source/systemd/"
-cp -- "$script_dir/rebar/zotac-3090-initrd.conf" "$temp/source/config/zotac-3090-initrd.conf.example"
+device=$(bash "$script_dir/rebar/find-blower.bash")
+config="$temp/source/config/zotac-3090-initrd.conf.example"
+sed "s/0000:07:00.0/$device/g" "$script_dir/rebar/zotac-3090-initrd.conf" > "$config"
 cp -- "$script_dir/rebar/mkinitcpio-hook" "$temp/hooks/install/geforce-bar1-resize"
 GBR_SOURCE_DIR="$temp/source" mkinitcpio --nopost -k "$kernel" -D /usr/lib/initcpio -D "$temp/hooks" \
 	-A geforce-bar1-resize -g "$temp/new.img"
@@ -67,18 +70,18 @@ cat "$base_image" "$temp/overlay.zst" >"$output/initramfs.img"
 mkdir "$temp/verify"
 (cd "$temp/verify" && zstd -dq <"$temp/overlay.zst" | cpio -id --quiet)
 cmp "$temp/verify/usr/local/sbin/geforce-bar1-resize" "$resize_script"
-cmp "$temp/verify/etc/geforce-bar1-resize.conf" "$script_dir/rebar/zotac-3090-initrd.conf"
+cmp "$temp/verify/etc/geforce-bar1-resize.conf" "$config"
 cmp "$temp/verify/usr/lib/systemd/system/geforce-bar1-resize-initrd.service" "$script_dir/rebar/geforce-bar1-resize-initrd.service"
 [[ $(readlink "$temp/verify/usr/lib/systemd/system/sysinit.target.wants/geforce-bar1-resize-initrd.service") == ../geforce-bar1-resize-initrd.service ]]
-[[ $(grep -c '^[[:space:]]*menuentry ' "$base_cfg") == 1 && $(grep -c '^[[:space:]]*linux ' "$base_cfg") == 1 && $(grep -c '^[[:space:]]*initrd ' "$base_cfg") == 1 ]] || {
+[[ $(grep -c '^[[:space:]]*menuentry[[:space:]]' "$base_cfg") == 1 && $(grep -c '^[[:space:]]*linux[[:space:]]' "$base_cfg") == 1 && $(grep -c '^[[:space:]]*initrd[[:space:]]' "$base_cfg") == 1 ]] || {
 	echo 'Unsupported fallback entry structure' >&2
 	exit 1
 }
-awk -v entry_id="$entry_id" -v boot_dir="$boot_dir" -v kernel="$kernel" '
+awk -v entry_id="$entry_id" -v boot_dir="$boot_dir" -v kernel="$kernel" -v prefix="$grub_prefix" '
   /^[[:space:]]*menuentry / { print "menuentry '\''CachyOS NVIDIA ReBAR (" kernel ")'\'' --class cachyos --class gnu-linux --class gnu --class os --id " entry_id " {"; next }
   /^[[:space:]]*savedefault[[:space:]]*$/ { next }
-  /^[[:space:]]*linux / { print $0 " geforce_bar1_initrd=1"; next }
-  /^[[:space:]]*initrd / { print "    initrd /boot/" boot_dir "/initramfs.img"; next }
+  $1 == "linux" { print $0 " geforce_bar1_initrd=1"; next }
+  $1 == "initrd" { $NF = prefix "/boot/" boot_dir "/initramfs.img"; print "    " $0; next }
   { print }
 ' "$base_cfg" >"$output/rebar.cfg"
 grub-script-check "$output/rebar.cfg"

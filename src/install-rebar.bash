@@ -11,8 +11,13 @@ output=${1:?usage: sudo bash src/install-rebar.bash BUILD-DIRECTORY}
 	exit 1
 }
 grub-script-check "$output/rebar.cfg"
-fallback=$(awk '$1 == "initrd" {print $2}' "$output/fallback.cfg")
-destination=$(awk '$1 == "initrd" {print $2}' "$output/rebar.cfg")
+fallback=$(awk '$1 == "initrd" {print $NF}' "$output/fallback.cfg")
+destination=$(awk '$1 == "initrd" {print $NF}' "$output/rebar.cfg")
+read -r filesystem subvolume < <(findmnt -T /boot -no FSTYPE,FSROOT)
+if [[ $filesystem == btrfs && $subvolume != / ]]; then
+	fallback=${fallback#"$subvolume"}
+	destination=${destination#"$subvolume"}
+fi
 entry_id=$(sed -n "s/.* --id \([^ ]*\) {.*/\1/p" "$output/rebar.cfg")
 [[ $fallback =~ ^/boot/nvidia-vbios/(vbios-[A-Za-z0-9._+-]+)/initramfs\.img$ && -f $fallback ]] || {
 	echo 'Unsupported or missing fallback image' >&2
